@@ -33,17 +33,37 @@
         /* 製品名パネル */
         .info-panel { margin: 5px 10px; padding: 10px; background: rgba(255,255,255,0.3); border-radius: 15px; border: 4px solid #fff; text-align: center; flex-shrink: 0; }
         .info-label { font-size: 1.3rem; margin-bottom: 2px; font-weight: bold; color: #eee; }
-        #target-info { font-size: 3.8rem; font-weight: 900; line-height: 1.1; word-break: break-all; color: #fff; text-shadow: 3px 3px 8px #000; }
+        #target-info { font-size: 3.6rem; font-weight: 900; line-height: 1.1; word-break: break-all; color: #fff; text-shadow: 3px 3px 8px #000; }
 
-        /* マスター変更エリア */
+        /* マスター変更エリア（1タップでプルダウンが開く設計） */
         .master-panel { background:#f4f7f9; color:#333; padding: 12px 15px 5px; border-radius: 20px 20px 0 0; margin-top: auto; }
-        #master-btn { width: 100%; padding: 18px; font-size: 1.7rem; border-radius: 15px; border: 3px solid #007bff; font-weight: 900; background: #fff; text-align: center; color: #007bff; cursor: pointer; }
-        #master-btn.cancel-mode { border-color: #dc3545; color: #dc3545; background: #fff5f5; }
-
-        /* プルダウン選択ボックス */
-        #master-select-box { display: none; gap: 8px; align-items: center; }
-        #master-select { flex-grow: 1; padding: 16px; font-size: 1.5rem; border-radius: 12px; border: 3px solid #007bff; font-weight: bold; background: #fff; color: #333; }
-        #master-select-close { padding: 16px 20px; font-size: 1.4rem; border-radius: 12px; border: 2px solid #6c757d; background: #6c757d; color: #fff; font-weight: bold; cursor: pointer; flex-shrink: 0; }
+        #master-select {
+            width: 100%;
+            padding: 18px;
+            font-size: 1.7rem;
+            border-radius: 15px;
+            border: 3px solid #007bff;
+            font-weight: 900;
+            background: #fff;
+            color: #007bff;
+            text-align: center;
+            text-align-last: center;
+            appearance: none;
+            -webkit-appearance: none;
+            cursor: pointer;
+        }
+        #master-empty-btn, #master-cancel-btn {
+            width: 100%;
+            padding: 18px;
+            font-size: 1.7rem;
+            border-radius: 15px;
+            font-weight: 900;
+            text-align: center;
+            cursor: pointer;
+            display: none;
+        }
+        #master-empty-btn { border: 3px solid #007bff; background: #fff; color: #007bff; }
+        #master-cancel-btn { border: 3px solid #dc3545; background: #fff5f5; color: #dc3545; }
 
         /* ログエリア */
         .log-display-area { background: #fff; color: #333; height: 110px; overflow: hidden; padding: 0 20px; border-bottom: 1px solid #ddd; }
@@ -84,9 +104,9 @@
         .step-2 { background: #fff8e1; color: #e65100; border: 2px solid #ff9800; }
         .step-3 { background: #e8f5e9; color: #1b5e20; border: 2px solid #4caf50; }
         .step-err { background: #ffebee; color: #b71c1c; border: 2px solid #f44336; }
-        .reg-status-row { display: flex; justify-content: space-around; margin-bottom: 12px; font-size: 1rem; font-weight: bold; }
-        .badge-wait { background: #ddd; color: #555; padding: 6px 12px; border-radius: 20px; }
-        .badge-done { background: #28a745; color: #fff; padding: 6px 12px; border-radius: 20px; }
+        .reg-status-row { display: flex; justify-content: space-around; margin-bottom: 12px; font-size: 0.95rem; font-weight: bold; gap: 6px; }
+        .badge-wait { background: #ddd; color: #555; padding: 6px 10px; border-radius: 20px; }
+        .badge-done { background: #28a745; color: #fff; padding: 6px 10px; border-radius: 20px; }
     </style>
 </head>
 <body>
@@ -113,15 +133,12 @@
     </div>
 
     <div class="master-panel">
-        <!-- 通常時は「マスター変更」ボタン、ガイド待機時は「キャンセル」ボタン -->
-        <button id="master-btn" onclick="handleMasterBtnClick()">
-            ▼ マスター変更
-        </button>
-        <!-- ボタンを押すと開くプルダウン -->
-        <div id="master-select-box">
-            <select id="master-select" onchange="onSelectMaster()"></select>
-            <button id="master-select-close" onclick="closeMasterSelect()">✕</button>
-        </div>
+        <!-- 1タップで直接プルダウンが開くセレクト要素 -->
+        <select id="master-select" onchange="onSelectMaster()"></select>
+        <!-- マスター未登録時の代替ボタン -->
+        <button id="master-empty-btn" onclick="alertNoMasters()">▼ マスター変更</button>
+        <!-- 照合ガイドスキャン待機中のキャンセルボタン -->
+        <button id="master-cancel-btn" onclick="cancelMasterChange()">✕ 段替えキャンセル</button>
     </div>
 
     <div class="log-display-area" id="recent-logs"></div>
@@ -151,7 +168,7 @@
 
                 <div class="reg-status-row">
                     <span id="badge-kanban" class="badge-wait">① かんばん：未読込</span>
-                    <span id="badge-guide" class="badge-wait">② ガイド：未読込</span>
+                    <span id="badge-guide" class="badge-wait">② 照合ガイド：未読込</span>
                 </div>
 
                 <div id="reg-camera-area" class="mini-video-wrap">
@@ -221,6 +238,7 @@ let isInterval = false;
 let currentFacingMode = "user"; // "user" または "environment"
 let okCount = 0; 
 let lastAnalysisTime = 0;
+let animFrameId = null;
 
 // 既存データとの互換性を保ちつつ読み込み（kanbanCode / guideCode）
 let rawMasters = JSON.parse(localStorage.getItem("kb_v19_masters")) || [];
@@ -239,7 +257,7 @@ let seenCount = 0;
 let masterSetMode = false; // 照合ガイドの読み取り待機フラグ
 
 // マスター登録ステップ用の変数
-let regStep = 1; // 1:かんばん待ち, 2:ガイド待ち, 3:名前入力
+let regStep = 1; // 1:かんばん待ち, 2:照合ガイド待ち, 3:名前入力
 let tempKanbanCode = "";
 let tempGuideCode = "";
 let regCooldown = false;
@@ -276,6 +294,10 @@ async function startApp() {
 }
 
 async function initCamera() {
+    if (animFrameId) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
+    }
     if (video.srcObject) {
         video.srcObject.getTracks().forEach(track => track.stop());
     }
@@ -284,7 +306,7 @@ async function initCamera() {
         const s = await navigator.mediaDevices.getUserMedia(constraints);
         video.srcObject = s;
         video.setAttribute("playsinline", true);
-        video.play();
+        await video.play();
         
         if (currentFacingMode === "user") {
             canvasElement.classList.add("mirror");
@@ -294,7 +316,7 @@ async function initCamera() {
             miniCanvasElement.classList.remove("mirror");
         }
         
-        requestAnimationFrame(tick);
+        animFrameId = requestAnimationFrame(tick);
     } catch (err) {
         alert("カメラの起動に失敗しました: " + err);
     }
@@ -306,140 +328,143 @@ function switchCamera() {
 }
 
 function tick() {
-    if (video.readyState === video.HAVE_ENOUGH_DATA) {
-        canvasElement.width = video.videoWidth; canvasElement.height = video.videoHeight;
-        canvas.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
-        
-        const isMgmtOpen = (document.getElementById('mgmt-modal').style.display === 'flex');
-        const isLogOpen = (document.getElementById('log-modal').style.display === 'flex');
-
-        if (isMgmtOpen && regStep < 3) {
-            miniCanvasElement.width = 400; miniCanvasElement.height = 400;
-            miniCanvas.drawImage(video, 0, 0, 400, 400);
-        }
-
-        const now = Date.now();
-        if (now - lastAnalysisTime > ANALYSIS_INTERVAL) {
-            lastAnalysisTime = now;
-            const img = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
-            const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+    try {
+        if (video.readyState === video.HAVE_ENOUGH_DATA) {
+            canvasElement.width = video.videoWidth; canvasElement.height = video.videoHeight;
+            canvas.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
             
-            if (code && code.data.trim() !== "") {
-                if (code.data === lastSeenQR) { seenCount++; } else { lastSeenQR = code.data; seenCount = 1; }
+            const isMgmtOpen = (document.getElementById('mgmt-modal').style.display === 'flex');
+            const isLogOpen = (document.getElementById('log-modal').style.display === 'flex');
+
+            if (isMgmtOpen && regStep < 3) {
+                miniCanvasElement.width = 400; miniCanvasElement.height = 400;
+                miniCanvas.drawImage(video, 0, 0, 400, 400);
+            }
+
+            const now = Date.now();
+            if (now - lastAnalysisTime > ANALYSIS_INTERVAL) {
+                lastAnalysisTime = now;
+                const img = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
+                const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
                 
-                if (seenCount >= 2) {
-                    // ==========================================
-                    // 1. マスター登録モーダルが開いている時の自動スキャン
-                    // ==========================================
-                    if (isMgmtOpen && !regCooldown && (regStep === 1 || regStep === 2)) {
-                        seenCount = 0; lastSeenQR = "";
-                        handleAutoRegisterScan(code.data.trim());
-                        return;
-                    }
-
-                    // ==========================================
-                    // 2. メイン画面でのスキャン処理
-                    // ==========================================
-                    if (!isMgmtOpen && !isLogOpen && !isProcessing && !isLocked && !isInterval) {
-                        
-                        // ▼ 段替え（照合ガイドQR読取待ち）モード ▼
-                        if (masterSetMode && pendingMaster) {
-                            isProcessing = true;
-                            seenCount = 0; lastSeenQR = "";
-
-                            if (code.data === pendingMaster.guideCode) {
-                                // 一致：段替え確定
-                                playBeep("ok");
-                                activeMaster = pendingMaster;
-                                pendingMaster = null;
-                                resetCount();
-
-                                document.getElementById("info-label").innerText = "生産中の製品";
-                                document.getElementById("target-info").innerText = activeMaster.name;
-                                document.body.className = "ok";
-                                document.getElementById("status-display").style.fontSize = "4.5rem";
-                                document.getElementById("status-display").innerText = "段替え完了！";
-
-                                const mBtn = document.getElementById("master-btn");
-                                mBtn.innerText = "▼ マスター変更";
-                                mBtn.classList.remove("cancel-mode");
-
-                                setTimeout(() => {
-                                    masterSetMode = false;
-                                    isProcessing = false;
-                                    document.body.className = "";
-                                    document.getElementById("status-display").style.fontSize = "";
-                                    document.getElementById("status-display").innerText = "READY";
-                                }, 1500);
-
-                            } else {
-                                // 不一致：段替えブロック（そのまま再スキャン可能）
-                                playBeep("ng");
-                                document.body.className = "ng";
-                                document.getElementById("status-display").style.fontSize = "4.2rem";
-                                document.getElementById("status-display").innerText = "ガイド不一致！";
-                                document.getElementById("target-info").innerText = "段替え不可・再スキャン";
-
-                                setTimeout(() => {
-                                    isProcessing = false;
-                                    if (masterSetMode && pendingMaster) {
-                                        document.body.className = "guide-wait";
-                                        document.getElementById("status-display").style.fontSize = "4.0rem";
-                                        document.getElementById("status-display").innerText = "ガイド読取待ち";
-                                        document.getElementById("target-info").innerText = `${pendingMaster.name} のガイドをスキャン`;
-                                    }
-                                }, 1500);
+                if (code && code.data.trim() !== "") {
+                    if (code.data === lastSeenQR) { seenCount++; } else { lastSeenQR = code.data; seenCount = 1; }
+                    
+                    if (seenCount >= 2) {
+                        // 1. マスター登録モーダルが開いている時の自動スキャン
+                        if (isMgmtOpen) {
+                            if (!regCooldown && (regStep === 1 || regStep === 2)) {
+                                seenCount = 0; lastSeenQR = "";
+                                handleAutoRegisterScan(code.data.trim());
                             }
-                            return;
                         }
-                        
-                        // ▼ 通常照合モード（かんばんQRとの照合） ▼
-                        if (!masterSetMode && activeMaster) {
-                            isProcessing = true;
-                            const ok = (code.data === activeMaster.kanbanCode);
-                            playBeep(ok ? "ok" : "ng");
-                            updateStatus(ok);
-                            saveLog(ok ? "OK" : "NG");
-                            seenCount = 0; lastSeenQR = "";
+                        // 2. メイン画面でのスキャン処理
+                        else if (!isLogOpen && !isProcessing && !isLocked && !isInterval) {
+                            
+                            // ▼ 段替え（照合ガイドQR読取待ち）モード ▼
+                            if (masterSetMode && pendingMaster) {
+                                isProcessing = true;
+                                seenCount = 0; lastSeenQR = "";
+
+                                if (code.data === pendingMaster.guideCode) {
+                                    // 一致：段替え確定
+                                    playBeep("ok");
+                                    activeMaster = pendingMaster;
+                                    pendingMaster = null;
+                                    resetCount();
+
+                                    document.getElementById("info-label").innerText = "生産中の製品";
+                                    document.getElementById("target-info").innerText = activeMaster.name;
+                                    document.body.className = "ok";
+                                    document.getElementById("status-display").style.fontSize = "4.5rem";
+                                    document.getElementById("status-display").innerText = "段替え完了！";
+
+                                    updateMasterControlUI();
+
+                                    setTimeout(() => {
+                                        masterSetMode = false;
+                                        isProcessing = false;
+                                        document.body.className = "";
+                                        document.getElementById("status-display").style.fontSize = "";
+                                        document.getElementById("status-display").innerText = "READY";
+                                    }, 1500);
+
+                                } else {
+                                    // 不一致：段替えブロック（そのまま再スキャン可能）
+                                    playBeep("ng");
+                                    document.body.className = "ng";
+                                    document.getElementById("status-display").style.fontSize = "3.8rem";
+                                    document.getElementById("status-display").innerText = "照合ガイド不一致！";
+                                    document.getElementById("target-info").innerText = "段替え不可・再スキャン";
+
+                                    setTimeout(() => {
+                                        isProcessing = false;
+                                        if (masterSetMode && pendingMaster) {
+                                            document.body.className = "guide-wait";
+                                            document.getElementById("status-display").style.fontSize = "3.6rem";
+                                            document.getElementById("status-display").innerText = "照合ガイド読取待ち";
+                                            document.getElementById("target-info").innerText = `${pendingMaster.name} の照合ガイドをスキャン`;
+                                        }
+                                    }, 1500);
+                                }
+                            }
+                            // ▼ 通常照合モード（かんばんQRとの照合） ▼
+                            else if (!masterSetMode && activeMaster) {
+                                isProcessing = true;
+                                const ok = (code.data === activeMaster.kanbanCode);
+                                playBeep(ok ? "ok" : "ng");
+                                updateStatus(ok);
+                                saveLog(ok ? "OK" : "NG");
+                                seenCount = 0; lastSeenQR = "";
+                            }
                         }
                     }
-                }
-            } else { seenCount = 0; lastSeenQR = ""; }
+                } else { seenCount = 0; lastSeenQR = ""; }
+            }
         }
+    } catch (e) {
+        console.error("Tick error:", e);
+    } finally {
+        // どの分岐を通っても必ず次のフレームを予約し、カメラのフリーズを防ぐ
+        animFrameId = requestAnimationFrame(tick);
     }
-    requestAnimationFrame(tick);
 }
 
 // ==========================================
-// マスター変更（プルダウン選択 → 照合ガイド確認）
+// マスター変更（1タップでプルダウン表示 → 照合ガイド確認）
 // ==========================================
 
-function handleMasterBtnClick() {
-    if (isLocked) return;
-
-    // すでにガイド読取待ち中の場合は「キャンセル」として動作
-    if (masterSetMode) {
-        cancelMasterChange();
-        return;
-    }
-
-    if (masters.length === 0) {
-        alert("マスターが登録されていません。\n先に「⚙️ マスター登録」から登録してください。");
-        return;
-    }
-
-    // プルダウンの中身を生成
+function populateMasterSelect() {
     const select = document.getElementById("master-select");
-    select.innerHTML = `<option value="">-- 変更する製品を選択 --</option>` +
+    select.innerHTML = `<option value="" disabled selected hidden>▼ マスター変更</option>` +
         masters.map((m, idx) => `<option value="${idx}">${m.name}</option>`).join("");
-
-    document.getElementById("master-btn").style.display = "none";
-    document.getElementById("master-select-box").style.display = "flex";
+    select.value = "";
 }
 
-function closeMasterSelect() {
-    document.getElementById("master-select-box").style.display = "none";
-    document.getElementById("master-btn").style.display = "block";
+function updateMasterControlUI() {
+    const select = document.getElementById("master-select");
+    const emptyBtn = document.getElementById("master-empty-btn");
+    const cancelBtn = document.getElementById("master-cancel-btn");
+
+    if (masterSetMode) {
+        select.style.display = "none";
+        emptyBtn.style.display = "none";
+        cancelBtn.style.display = "block";
+    } else if (masters.length === 0) {
+        select.style.display = "none";
+        emptyBtn.style.display = "block";
+        cancelBtn.style.display = "none";
+    } else {
+        populateMasterSelect();
+        select.style.display = "block";
+        emptyBtn.style.display = "none";
+        cancelBtn.style.display = "none";
+    }
+}
+
+function alertNoMasters() {
+    if (isLocked) return;
+    alert("マスターが登録されていません。\n先に「⚙️ マスター登録」から登録してください。");
 }
 
 function onSelectMaster() {
@@ -448,9 +473,13 @@ function onSelectMaster() {
     if (idx === "") return;
 
     const selected = masters[parseInt(idx, 10)];
+    // 次回も同じ操作ができるよう選択表示をデフォルトに戻す
+    select.value = "";
+
+    if (isLocked) return;
+
     if (!selected.guideCode) {
         alert("この製品には「照合ガイドQR」が登録されていません。\nマスター登録から一度削除して再登録してください。");
-        closeMasterSelect();
         return;
     }
 
@@ -458,16 +487,13 @@ function onSelectMaster() {
     masterSetMode = true;
     isInterval = false; // 待機インターバル中だった場合も段替えを優先
 
-    closeMasterSelect();
-    const mBtn = document.getElementById("master-btn");
-    mBtn.innerText = "✕ 段替えキャンセル";
-    mBtn.classList.add("cancel-mode");
+    updateMasterControlUI();
 
     document.body.className = "guide-wait";
-    document.getElementById("status-display").style.fontSize = "4.0rem";
-    document.getElementById("status-display").innerText = "ガイド読取待ち";
+    document.getElementById("status-display").style.fontSize = "3.6rem";
+    document.getElementById("status-display").innerText = "照合ガイド読取待ち";
     document.getElementById("info-label").innerText = "段替え確認中";
-    document.getElementById("target-info").innerText = `${pendingMaster.name} のガイドをスキャン`;
+    document.getElementById("target-info").innerText = `${pendingMaster.name} の照合ガイドをスキャン`;
 }
 
 function cancelMasterChange() {
@@ -475,9 +501,7 @@ function cancelMasterChange() {
     pendingMaster = null;
     isProcessing = false;
 
-    const mBtn = document.getElementById("master-btn");
-    mBtn.innerText = "▼ マスター変更";
-    mBtn.classList.remove("cancel-mode");
+    updateMasterControlUI();
 
     document.body.className = "";
     document.getElementById("status-display").style.fontSize = "";
@@ -531,7 +555,7 @@ function handleAutoRegisterScan(qrData) {
         playBeep("ok");
 
         document.getElementById("badge-guide").className = "badge-done";
-        document.getElementById("badge-guide").innerText = "② ガイド：読込済";
+        document.getElementById("badge-guide").innerText = "② 照合ガイド：読込済";
 
         banner.className = "step-banner step-3";
         banner.innerText = "③ 品番 / 製品名を入力して登録してください";
@@ -578,7 +602,7 @@ function resetRegisterStep() {
     document.getElementById("badge-kanban").innerText = "① かんばん：未読込";
 
     document.getElementById("badge-guide").className = "badge-wait";
-    document.getElementById("badge-guide").innerText = "② ガイド：未読込";
+    document.getElementById("badge-guide").innerText = "② 照合ガイド：未読込";
 
     document.getElementById("reg-camera-area").style.display = "block";
     document.getElementById("reg-name-area").style.display = "none";
@@ -656,6 +680,7 @@ function unlock() {
         isProcessing = false;
         masterSetMode = false;
         pendingMaster = null;
+        updateMasterControlUI();
         document.getElementById("lock-overlay").style.display = "none";
         document.getElementById("pw-input").value = "";
         document.body.className = "";
@@ -677,6 +702,7 @@ function saveLog(res) {
 function saveMasters() {
     localStorage.setItem("kb_v19_masters", JSON.stringify(masters));
     renderEditList();
+    updateMasterControlUI();
 }
 
 function renderEditList() {
@@ -685,7 +711,7 @@ function renderEditList() {
             <div>
                 <b style="font-size:1.3rem;">${m.name}</b><br>
                 <span style="font-size:0.85rem; color:${m.guideCode ? '#28a745' : '#dc3545'}; font-weight:bold;">
-                    ${m.guideCode ? '✔ かんばん・ガイド両方登録済' : '⚠️ ガイド未登録（要再登録）'}
+                    ${m.guideCode ? '✔ かんばん・照合ガイド両方登録済' : '⚠️ 照合ガイド未登録（要再登録）'}
                 </span>
             </div>
             <button onclick="deleteMaster(${i})" style="color:red; background:none; border:2px solid red; padding:8px 14px; border-radius:8px; font-weight:bold;">削除</button>
@@ -760,10 +786,7 @@ function confirmFinish() {
         pendingMaster = null;
         isInterval = false;
         masterSetMode = false;
-        closeMasterSelect();
-        const mBtn = document.getElementById("master-btn");
-        mBtn.innerText = "▼ マスター変更";
-        mBtn.classList.remove("cancel-mode");
+        updateMasterControlUI();
 
         document.getElementById("info-label").innerText = "生産中の製品";
         document.getElementById("target-info").innerText = "未選択";
@@ -895,6 +918,7 @@ function sendNotification(messageText) {
 // ページ読み込み時の初期化
 renderEditList(); 
 renderRecentLogs();
+updateMasterControlUI();
 </script>
 
 <!-- 管理者ロックオーバーレイ -->
