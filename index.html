@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>かんばん照合君呼び出し機能有テスト</title>
+    <title>かんばん照合君呼び出し機能有</title>
     
     <!-- QR解析ライブラリをオンライン(CDN)から読み込む -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -138,7 +138,7 @@
         <!-- マスター未登録時の代替ボタン -->
         <button id="master-empty-btn" onclick="alertNoMasters()">▼ マスター変更</button>
         <!-- 照合ガイドスキャン待機中のキャンセルボタン -->
-        <button id="master-cancel-btn" onclick="cancelMasterChange()">✕ 段替えキャンセル</button>
+        <button id="master-cancel-btn" onclick="cancelMasterChange()">✕ マスター変更キャンセル</button>
     </div>
 
     <div class="log-display-area" id="recent-logs"></div>
@@ -158,6 +158,7 @@
             <h2 style="margin-top:0;">マスター登録・詳細設定</h2>
 
             <button class="btn-sub" style="width:100%; margin-bottom:10px; padding:15px; border:2px solid #007bff; background:#fff; color:#007bff; font-weight:bold;" onclick="setDeviceName()">📱 この端末の設置場所を設定する</button>
+            <button class="btn-sub" style="width:100%; margin-bottom:10px; padding:15px; border:2px solid #17a2b8; background:#fff; color:#17a2b8; font-weight:bold;" onclick="setReportEmail()">✉️ 報告先メールアドレスを変更する</button>
             <button class="btn-sub" style="width:100%; margin-bottom:20px; padding:15px; border:2px solid #28a745; background:#fff; color:#28a745; font-weight:bold;" onclick="setDevicePassword()">🔑 解除パスワードを変更する</button>
 
             <!-- 自動ステップ登録ボックス -->
@@ -199,11 +200,12 @@
     <div id="log-modal" class="modal">
         <div class="modal-content">
             <h2>判定集計・履歴</h2>
+            <div id="current-email-display" style="font-size:0.95rem; color:#555; margin-bottom:10px; font-weight:bold;"></div>
             <div id="summary-dashboard" style="background:#eef6ff;padding:15px;border-radius:12px;margin-bottom:20px;"></div>
             <div id="full-log-list"></div>
         </div>
         <div style="padding:20px;">
-            <button onclick="exportCSV()" style="width:100%;background:#008800;color:white;padding:18px;border-radius:10px;margin-bottom:12px; font-weight:bold; border:none;">📤 CSV出力</button>
+            <button id="btn-send-mail" onclick="manualSendReport()" style="width:100%;background:#007bff;color:white;padding:18px;border-radius:10px;margin-bottom:12px; font-weight:bold; font-size:1.1rem; border:none;">✉️ メール送信</button>
             <button onclick="clearLogs()" style="width:100%;background:none;color:red;border:2px solid red;padding:15px;border-radius:10px;margin-bottom:12px; font-weight:bold;">⚠️ 履歴リセット</button>
             <button class="btn-sub" style="width:100%; padding:18px;" onclick="toggleModal('log-modal')">閉じる</button>
         </div>
@@ -224,6 +226,12 @@ function getDevicePassword() {
     return localStorage.getItem("kb_v19_password") || "8181";
 }
 
+// 報告先メールアドレスを取得する関数（初期値は kenji.asai@seikui.com）
+function getReportEmail() {
+    return localStorage.getItem("kb_v19_report_email") || "kenji.asai@seikui.com";
+}
+
+const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzaCRZV4O9qWmM0jPIMrTVoCoePztgWpyyW5aIkFEY6XA67FH-e-d8TAlIOFu0IMQqpOA/exec";
 const SCAN_INTERVAL_MS = 30000;
 const ANALYSIS_INTERVAL = 200; // QR解析を行う間隔（ミリ秒）
 
@@ -255,6 +263,7 @@ let isProcessing = false;
 let lastSeenQR = "";
 let seenCount = 0;
 let masterSetMode = false; // 照合ガイドの読み取り待機フラグ
+let isSendingReport = false; // メール多重送信防止フラグ
 
 // マスター登録ステップ用の変数
 let regStep = 1; // 1:かんばん待ち, 2:照合ガイド待ち, 3:名前入力
@@ -291,6 +300,8 @@ function playBeep(type) {
 async function startApp() {
     document.getElementById("start-overlay").style.display = "none";
     await initCamera();
+    // 起動時に月末・月替わりの自動メール送信をチェック
+    checkAutoMonthlyReport();
 }
 
 async function initCamera() {
@@ -361,47 +372,49 @@ function tick() {
                         // 2. メイン画面でのスキャン処理
                         else if (!isLogOpen && !isProcessing && !isLocked && !isInterval) {
                             
-                            // ▼ 段替え（照合ガイドQR読取待ち）モード ▼
+                            // ▼ マスター変更（照合ガイドQR読取待ち）モード ▼
                             if (masterSetMode && pendingMaster) {
                                 isProcessing = true;
                                 seenCount = 0; lastSeenQR = "";
 
                                 if (code.data === pendingMaster.guideCode) {
-                                    // 一致：段替え確定
+                                    // 一致：マスター変更確定
                                     playBeep("ok");
                                     activeMaster = pendingMaster;
                                     pendingMaster = null;
+                                    masterSetMode = false;
                                     resetCount();
 
                                     document.getElementById("info-label").innerText = "生産中の製品";
                                     document.getElementById("target-info").innerText = activeMaster.name;
                                     document.body.className = "ok";
-                                    document.getElementById("status-display").style.fontSize = "4.5rem";
-                                    document.getElementById("status-display").innerText = "段替え完了！";
+                                    document.getElementById("status-display").style.fontSize = "3.8rem";
+                                    document.getElementById("status-display").innerText = "マスター変更完了！";
 
                                     updateMasterControlUI();
 
                                     setTimeout(() => {
-                                        masterSetMode = false;
                                         isProcessing = false;
-                                        document.body.className = "";
-                                        document.getElementById("status-display").style.fontSize = "";
-                                        document.getElementById("status-display").innerText = "READY";
+                                        if (!masterSetMode) {
+                                            document.body.className = "";
+                                            document.getElementById("status-display").style.fontSize = "";
+                                            document.getElementById("status-display").innerText = "READY";
+                                        }
                                     }, 1500);
 
                                 } else {
-                                    // 不一致：段替えブロック（そのまま再スキャン可能）
+                                    // 不一致：マスター変更ブロック（そのまま再スキャン可能）
                                     playBeep("ng");
                                     document.body.className = "ng";
-                                    document.getElementById("status-display").style.fontSize = "3.8rem";
+                                    document.getElementById("status-display").style.fontSize = "3.5rem";
                                     document.getElementById("status-display").innerText = "照合ガイド不一致！";
-                                    document.getElementById("target-info").innerText = "段替え不可・再スキャン";
+                                    document.getElementById("target-info").innerText = "マスター変更不可・再スキャン";
 
                                     setTimeout(() => {
                                         isProcessing = false;
                                         if (masterSetMode && pendingMaster) {
                                             document.body.className = "guide-wait";
-                                            document.getElementById("status-display").style.fontSize = "3.6rem";
+                                            document.getElementById("status-display").style.fontSize = "3.5rem";
                                             document.getElementById("status-display").innerText = "照合ガイド読取待ち";
                                             document.getElementById("target-info").innerText = `${pendingMaster.name} の照合ガイドをスキャン`;
                                         }
@@ -425,7 +438,6 @@ function tick() {
     } catch (e) {
         console.error("Tick error:", e);
     } finally {
-        // どの分岐を通っても必ず次のフレームを予約し、カメラのフリーズを防ぐ
         animFrameId = requestAnimationFrame(tick);
     }
 }
@@ -473,7 +485,6 @@ function onSelectMaster() {
     if (idx === "") return;
 
     const selected = masters[parseInt(idx, 10)];
-    // 次回も同じ操作ができるよう選択表示をデフォルトに戻す
     select.value = "";
 
     if (isLocked) return;
@@ -485,14 +496,14 @@ function onSelectMaster() {
 
     pendingMaster = selected;
     masterSetMode = true;
-    isInterval = false; // 待機インターバル中だった場合も段替えを優先
+    isInterval = false;
 
     updateMasterControlUI();
 
     document.body.className = "guide-wait";
-    document.getElementById("status-display").style.fontSize = "3.6rem";
+    document.getElementById("status-display").style.fontSize = "3.5rem";
     document.getElementById("status-display").innerText = "照合ガイド読取待ち";
-    document.getElementById("info-label").innerText = "段替え確認中";
+    document.getElementById("info-label").innerText = "マスター変更確認中";
     document.getElementById("target-info").innerText = `${pendingMaster.name} の照合ガイドをスキャン`;
 }
 
@@ -518,7 +529,6 @@ function handleAutoRegisterScan(qrData) {
     const banner = document.getElementById("reg-step-banner");
 
     if (regStep === 1) {
-        // STEP 1: かんばんQR取得
         tempKanbanCode = qrData;
         regStep = 2;
         playBeep("ok");
@@ -533,7 +543,6 @@ function handleAutoRegisterScan(qrData) {
         setTimeout(() => { regCooldown = false; }, 900);
 
     } else if (regStep === 2) {
-        // STEP 2: 照合ガイドQR取得（かんばんと同一QRなら弾く）
         if (qrData === tempKanbanCode) {
             playBeep("ng");
             banner.className = "step-banner step-err";
@@ -641,21 +650,8 @@ function updateStatus(ok) {
         document.getElementById("status-display").innerText = "NG";
         isLocked = true;
 
-        // --- 【テスト中のためOFF】NG発生時にLINEへ通知（Android用） ---
+        // --- 【テスト中のためOFF】NG発生時の外部通知 ---
         // sendNotification("【NG発生】かんばん照合で不一致が発生しました");
-
-        // --- 【テスト中のためOFF】NG発生時にショートカット通知を起動（iPhone用） ---
-        /*
-        const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
-        const productName = activeMaster ? activeMaster.name : "製品未選択";
-        const shortcutMsg = `【${deviceName}】\n【NG発生】かんばん照合で不一致が発生しました\n(対象: ${productName})`;
-
-        const shortcutName = encodeURIComponent("QR通知");
-        const text = encodeURIComponent(shortcutMsg);
-        setTimeout(() => {
-            window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
-        }, 150);
-        */
 
         setTimeout(() => {
             document.getElementById("lock-overlay").style.display = "flex";
@@ -696,7 +692,12 @@ function unlock() {
 
 function saveLog(res) {
     const now = new Date();
-    logs.push({ date: now.toLocaleDateString(), time: now.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}), master: activeMaster.name, result: res });
+    logs.push({
+        date: now.toLocaleDateString(),
+        time: now.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}),
+        master: activeMaster.name,
+        result: res
+    });
     localStorage.setItem("kb_v19_logs", JSON.stringify(logs));
     renderRecentLogs();
 }
@@ -726,7 +727,7 @@ function deleteMaster(i) { if (confirm("削除しますか？")) { masters.splic
 function renderRecentLogs() {
     const recent = logs.slice(-3).reverse();
     document.getElementById("recent-logs").innerHTML = recent.map(l => `
-        <div class="log-item"><span><b style="color:${l.result==='OK'?'#28a745':'#dc3545'}">[${l.result}]</b> ${l.time}</span><span>${l.master}</span></div>
+        <div class="log-item"><span><b style="color:${l.result==='OK'?'#28a745':(l.result==='CALL'?'#e67e22':'#dc3545')}">[${l.result}]</b> ${l.time}</span><span>${l.master}</span></div>
     `).join("") || '<div style="color:#999; text-align:center; padding-top:40px;">履歴なし</div>';
 }
 
@@ -740,6 +741,7 @@ function toggleModal(id) {
         renderEditList();
     }
     if (willOpen && id === "log-modal") {
+        document.getElementById("current-email-display").innerText = `現在の報告先メアド：${getReportEmail()}`;
         renderAnalysis();
     }
 }
@@ -747,6 +749,7 @@ function toggleModal(id) {
 function renderAnalysis() {
     const stats = {}; let totalOk = 0; let totalNg = 0;
     logs.forEach(l => {
+        if (l.result === "CALL") return;
         const key = `${l.date}__${l.master}`;
         if (!stats[key]) stats[key] = { ok: 0, ng: 0 };
         if (l.result === "OK") { stats[key].ok++; totalOk++; } else { stats[key].ng++; totalNg++; }
@@ -799,26 +802,121 @@ function confirmFinish() {
     }
 }
 
-function exportCSV() {
-    let csv = "日付,時間,マスター名,結果\n";
-    logs.forEach(l => { csv += `${l.date},${l.time},${l.master},${l.result}\n`; });
-    const b = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `scan_report.csv`; a.click();
+// ==========================================
+// 月末自動メール送信（履歴削除あり）＆ 手動メール送信（履歴保持）
+// ==========================================
+
+// 1分ごとに月末・月替わりタイミングを監視
+setInterval(() => {
+    checkAutoMonthlyReport();
+}, 60000);
+
+function checkAutoMonthlyReport() {
+    if (logs.length === 0 || isSendingReport) return;
+
+    const now = new Date();
+    const currentYM = `${now.getFullYear()}/${now.getMonth() + 1}`;
+
+    // ① 先月以前のデータが残っているか（月替わり検知）
+    const firstLogParts = (logs[0].date || "").split("/");
+    let isPastMonthData = false;
+    if (firstLogParts.length >= 2) {
+        const logYM = `${firstLogParts[0]}/${parseInt(firstLogParts[1], 10)}`;
+        if (logYM !== currentYM) {
+            isPastMonthData = true;
+        }
+    }
+
+    // ② 今日が月末日かつ23:00以降か
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const isEndOfMonthNight = (tomorrow.getDate() === 1 && now.getHours() >= 23);
+
+    if (isPastMonthData || isEndOfMonthNight) {
+        executeSendReport(true);
+    }
 }
 
+function manualSendReport() {
+    if (logs.length === 0) {
+        alert("送信する履歴データがありません。");
+        return;
+    }
+    const email = getReportEmail();
+    if (!confirm(`以下の宛先に確認用のExcelレポートをメール送信しますか？\n（※緊急・確認用のため、送信後も端末内の履歴は削除されません）\n\n宛先：${email}`)) {
+        return;
+    }
+    executeSendReport(false);
+}
+
+async function executeSendReport(isAuto) {
+    if (isSendingReport || logs.length === 0) return;
+    isSendingReport = true;
+
+    const btn = document.getElementById("btn-send-mail");
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = "⏳ メール送信中...";
+    }
+
+    const payload = {
+        action: "sendReport",
+        email: getReportEmail(),
+        deviceName: localStorage.getItem("kb_v19_device_name") || "未設定端末",
+        logs: logs
+    };
+
+    try {
+        const response = await fetch(GAS_WEBAPP_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+
+        if (result.status === "success") {
+            if (isAuto) {
+                // 月末自動送信時のみ履歴を削除
+                logs = [];
+                localStorage.setItem("kb_v19_logs", "[]");
+                renderRecentLogs();
+                renderAnalysis();
+                alert(`月末の照合レポートを「${payload.email}」へ自動送信し、履歴をリセットしました。`);
+            } else {
+                // 手動送信時は履歴を残す
+                alert(`「${payload.email}」へ確認用Excelレポートを送信しました。\n（※端末内の履歴はそのまま残っています）`);
+            }
+        } else {
+            throw new Error(result.message || "送信処理に失敗しました");
+        }
+    } catch (err) {
+        console.error("メール送信エラー:", err);
+        if (!isAuto) {
+            alert("メール送信に失敗しました。通信環境とGASの設定を確認してください。");
+        }
+    } finally {
+        isSendingReport = false;
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = "✉️ メール送信";
+        }
+    }
+}
+
+// ==========================================
+// 管理者呼び出し・各種設定
+// ==========================================
+
 function triggerIphoneShortcut(statusMessage) {
+    const productName = activeMaster ? activeMaster.name : "製品未選択";
     try {
         const now = new Date();
-        const timeStr = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
-        const dateStr = (now.getMonth() + 1) + "/" + now.getDate();
-        
         const callLog = {
-            date: dateStr,
-            time: timeStr,
-            master: "⚠️管理者呼び出し",
+            date: now.toLocaleDateString(),
+            time: now.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}),
+            master: `⚠️管理者呼び出し (${productName})`,
             result: "CALL"
         };
-        logs.unshift(callLog);
+        logs.push(callLog);
         localStorage.setItem("kb_v19_logs", JSON.stringify(logs));
         if (typeof renderRecentLogs === "function") { renderRecentLogs(); }
     } catch (e) {
@@ -830,7 +928,6 @@ function triggerIphoneShortcut(statusMessage) {
 
     // --- iPhoneショートカットを起動 ---
     const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
-    const productName = activeMaster ? activeMaster.name : "製品未選択";
     const shortcutMsg = `【${deviceName}】\n${statusMessage || "管理者を呼んでいます"}\n(対象: ${productName})`;
 
     const shortcutName = encodeURIComponent("QR通知");
@@ -856,17 +953,23 @@ function triggerIphoneShortcut(statusMessage) {
     }, 1000);
 }
 
-// ==========================================
-// 端末設定・パスワード設定・LINE通知
-// ==========================================
-
 function setDeviceName() {
     const currentName = localStorage.getItem("kb_v19_device_name") || "";
     const newName = prompt("この端末の設置場所（例：Aライン、1号機など）を入力してください", currentName);
     
     if (newName !== null && newName.trim() !== "") {
         localStorage.setItem("kb_v19_device_name", newName.trim());
-        alert(`この端末を「${newName.trim()}」として登録しました。\n通知の際にこの名前が送信されます。`);
+        alert(`この端末を「${newName.trim()}」として登録しました。\n通知やメール報告の際にこの名前が使用されます。`);
+    }
+}
+
+function setReportEmail() {
+    const currentEmail = getReportEmail();
+    const newEmail = prompt("照合レポートの送信先メールアドレスを入力してください", currentEmail);
+    
+    if (newEmail !== null && newEmail.trim() !== "") {
+        localStorage.setItem("kb_v19_report_email", newEmail.trim());
+        alert(`報告先メールアドレスを「${newEmail.trim()}」に変更しました。`);
     }
 }
 
@@ -900,14 +1003,11 @@ function setDevicePassword() {
 }
 
 function sendNotification(messageText) {
-    const gasUrl = "https://script.google.com/macros/s/AKfycbzaCRZV4O9qWmM0jPIMrTVoCoePztgWpyyW5aIkFEY6XA67FH-e-d8TAlIOFu0IMQqpOA/exec"; 
-    
     const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
     const productName = activeMaster ? activeMaster.name : "製品未選択";
-    
     const finalMessage = `【${deviceName}】\n${messageText}\n(対象: ${productName})`;
 
-    fetch(gasUrl, {
+    fetch(GAS_WEBAPP_URL, {
         method: "POST",
         mode: "no-cors",
         headers: {
