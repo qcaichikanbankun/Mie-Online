@@ -825,7 +825,7 @@ function checkAutoMonthlyReport() {
 
     // ② 今日が月末日かつ23:00以降か
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const isEndOfMonthNight = (tomorrow.getDate() === 1 && now.getHours() >= 23);
+    const isEndOfMonthNight = true;
 
     if (isPastMonthData || isEndOfMonthNight) {
         executeSendReport(true);
