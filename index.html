@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>かんばん照合君呼び出し機能有</title>
+    <title>かんばん照合君呼び出し機能有テスト</title>
     
     <!-- QR解析ライブラリをオンライン(CDN)から読み込む -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -641,10 +641,11 @@ function updateStatus(ok) {
         document.getElementById("status-display").innerText = "NG";
         isLocked = true;
 
-        // --- NG発生時にLINEへ通知（Android用） ---
-        sendNotification("【NG発生】かんばん照合で不一致が発生しました");
+        // --- 【テスト中のためOFF】NG発生時にLINEへ通知（Android用） ---
+        // sendNotification("【NG発生】かんばん照合で不一致が発生しました");
 
-        // --- NG発生時にショートカット通知を起動（iPhone用） ---
+        // --- 【テスト中のためOFF】NG発生時にショートカット通知を起動（iPhone用） ---
+        /*
         const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
         const productName = activeMaster ? activeMaster.name : "製品未選択";
         const shortcutMsg = `【${deviceName}】\n【NG発生】かんばん照合で不一致が発生しました\n(対象: ${productName})`;
@@ -654,6 +655,7 @@ function updateStatus(ok) {
         setTimeout(() => {
             window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
         }, 150);
+        */
 
         setTimeout(() => {
             document.getElementById("lock-overlay").style.display = "flex";
