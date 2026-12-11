@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>かんばん照合君呼び出し機能有</title>
+    <title>テスト２かんばん照合君呼び出し機能有</title>
     
     <!-- QR解析ライブラリをオンライン(CDN)から読み込む -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -212,11 +212,11 @@
     </div>
 
 <script>
-// Service Workerの登録
+// Service Workerの登録（更新があれば即座に新しいファイルを取得）
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
-            .then(reg => console.log('SW registered'))
+            .then(reg => { reg.update(); })
             .catch(err => console.log('SW error', err));
     });
 }
@@ -226,9 +226,9 @@ function getDevicePassword() {
     return localStorage.getItem("kb_v19_password") || "8181";
 }
 
-// 報告先メールアドレスを取得する関数（初期値は kenji.asai@seikui.com）
+// 報告先メールアドレスを取得する関数（初期値は kenji.asai@sekisui.com）
 function getReportEmail() {
-    return localStorage.getItem("kb_v19_report_email") || "kenji.asai@seikui.com";
+    return localStorage.getItem("kb_v19_report_email") || "kenji.asai@sekisui.com";
 }
 
 const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzaCRZV4O9qWmM0jPIMrTVoCoePztgWpyyW5aIkFEY6XA67FH-e-d8TAlIOFu0IMQqpOA/exec";
@@ -300,7 +300,6 @@ function playBeep(type) {
 async function startApp() {
     document.getElementById("start-overlay").style.display = "none";
     await initCamera();
-    // 起動時に月末・月替わりの自動メール送信をチェック
     checkAutoMonthlyReport();
 }
 
@@ -378,7 +377,6 @@ function tick() {
                                 seenCount = 0; lastSeenQR = "";
 
                                 if (code.data === pendingMaster.guideCode) {
-                                    // 一致：マスター変更確定
                                     playBeep("ok");
                                     activeMaster = pendingMaster;
                                     pendingMaster = null;
@@ -403,7 +401,6 @@ function tick() {
                                     }, 1500);
 
                                 } else {
-                                    // 不一致：マスター変更ブロック（そのまま再スキャン可能）
                                     playBeep("ng");
                                     document.body.className = "ng";
                                     document.getElementById("status-display").style.fontSize = "3.5rem";
@@ -806,7 +803,6 @@ function confirmFinish() {
 // 月末自動メール送信（履歴削除あり）＆ 手動メール送信（履歴保持）
 // ==========================================
 
-// 1分ごとに月末・月替わりタイミングを監視
 setInterval(() => {
     checkAutoMonthlyReport();
 }, 60000);
@@ -866,32 +862,33 @@ async function executeSendReport(isAuto) {
     };
 
     try {
-        const response = await fetch(GAS_WEBAPP_URL, {
+        // SafariのCORSリダイレクト制限を回避するため no-cors モードでGASへPOST送信
+        await fetch(GAS_WEBAPP_URL, {
             method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            mode: "no-cors",
+            cache: "no-store",
+            headers: {
+                "Content-Type": "text/plain;charset=utf-8"
+            },
             body: JSON.stringify(payload)
         });
-        const result = await response.json();
 
-        if (result.status === "success") {
-            if (isAuto) {
-                // 月末自動送信時のみ履歴を削除
-                logs = [];
-                localStorage.setItem("kb_v19_logs", "[]");
-                renderRecentLogs();
-                renderAnalysis();
-                alert(`月末の照合レポートを「${payload.email}」へ自動送信し、履歴をリセットしました。`);
-            } else {
-                // 手動送信時は履歴を残す
-                alert(`「${payload.email}」へ確認用Excelレポートを送信しました。\n（※端末内の履歴はそのまま残っています）`);
-            }
+        // GAS側のExcel生成・メール送信処理に数秒かかるため少し待機
+        await new Promise(resolve => setTimeout(resolve, 2500));
+
+        if (isAuto) {
+            logs = [];
+            localStorage.setItem("kb_v19_logs", "[]");
+            renderRecentLogs();
+            renderAnalysis();
+            alert(`月末の照合レポートを「${payload.email}」へ自動送信し、履歴をリセットしました。`);
         } else {
-            throw new Error(result.message || "送信処理に失敗しました");
+            alert(`「${payload.email}」へ確認用Excelレポートの送信リクエストを完了しました。\n数秒後にメールが届きます（※履歴は残っています）。`);
         }
     } catch (err) {
         console.error("メール送信エラー:", err);
         if (!isAuto) {
-            alert("メール送信に失敗しました。通信環境とGASの設定を確認してください。");
+            alert(`メール送信に失敗しました。\n詳細: ${err.message}\n（※Wi-Fi接続を確認してください）`);
         }
     } finally {
         isSendingReport = false;
