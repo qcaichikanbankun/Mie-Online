@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>テスト5かんばん照合君呼び出し機能有</title>
+    <title>かんばん照合君呼び出し機能有</title>
     
     <!-- QR解析ライブラリをオンライン(CDN)から読み込む -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -117,7 +117,7 @@
         <button class="btn-unlock" onclick="unlock()">解除</button>
     </div>
 
-    <div id="start-overlay" onclick="startApp()">テスト用！本番用に戻すことを忘れるな！！</div>
+    <div id="start-overlay" onclick="startApp()">タップして開始</div>
     
     <div id="status-display">READY</div>
     <div id="count-display">かんばん照合: 0 枚</div>
@@ -232,7 +232,7 @@ function getReportEmail() {
 }
 
 const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbygIaJkKy_GaMmDm9NvJAKbLrmoQYD_f88XpRbPbs9fmbRGW-oYgxzI9WALxwZO9nm-aQ/exec";
-const SCAN_INTERVAL_MS = 30;
+const SCAN_INTERVAL_MS = 30000;
 const ANALYSIS_INTERVAL = 200; // QR解析を行う間隔（ミリ秒）
 
 const video = document.createElement("video");
@@ -647,8 +647,19 @@ function updateStatus(ok) {
         document.getElementById("status-display").innerText = "NG";
         isLocked = true;
 
-        // --- 【テスト中のためOFF】NG発生時の外部通知 ---
-        // sendNotification("【NG発生】かんばん照合で不一致が発生しました");
+        // --- NG発生時にLINEへ通知（Android用） ---
+        sendNotification("【NG発生】かんばん照合で不一致が発生しました");
+
+        // --- NG発生時にショートカット通知を起動（iPhone用） ---
+        const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
+        const productName = activeMaster ? activeMaster.name : "製品未選択";
+        const shortcutMsg = `【${deviceName}】\n【NG発生】かんばん照合で不一致が発生しました\n(対象: ${productName})`;
+
+        const shortcutName = encodeURIComponent("QR通知");
+        const text = encodeURIComponent(shortcutMsg);
+        setTimeout(() => {
+            window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
+        }, 150);
 
         setTimeout(() => {
             document.getElementById("lock-overlay").style.display = "flex";
@@ -825,7 +836,7 @@ function checkAutoMonthlyReport() {
 
     // ② 今日が月末日かつ23:00以降か
     const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const isEndOfMonthNight = true;
+    const isEndOfMonthNight = (tomorrow.getDate() === 1 && now.getHours() >= 23);
 
     if (isPastMonthData || isEndOfMonthNight) {
         executeSendReport(true);
@@ -862,7 +873,6 @@ async function executeSendReport(isAuto) {
     };
 
     try {
-        // SafariのCORSリダイレクト制限を回避するため no-cors モードでGASへPOST送信
         await fetch(GAS_WEBAPP_URL, {
             method: "POST",
             mode: "no-cors",
@@ -873,7 +883,6 @@ async function executeSendReport(isAuto) {
             body: JSON.stringify(payload)
         });
 
-        // GAS側のExcel生成・メール送信処理に数秒かかるため少し待機
         await new Promise(resolve => setTimeout(resolve, 2500));
 
         if (isAuto) {
