@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>テスト２かんばん照合君呼び出し機能有</title>
+    <title>テスト5かんばん照合君呼び出し機能有</title>
     
     <!-- QR解析ライブラリをオンライン(CDN)から読み込む -->
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -117,7 +117,7 @@
         <button class="btn-unlock" onclick="unlock()">解除</button>
     </div>
 
-    <div id="start-overlay" onclick="startApp()">タップして開始</div>
+    <div id="start-overlay" onclick="startApp()">テスト5タップして開始</div>
     
     <div id="status-display">READY</div>
     <div id="count-display">かんばん照合: 0 枚</div>
@@ -232,7 +232,7 @@ function getReportEmail() {
 }
 
 const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzaCRZV4O9qWmM0jPIMrTVoCoePztgWpyyW5aIkFEY6XA67FH-e-d8TAlIOFu0IMQqpOA/exec";
-const SCAN_INTERVAL_MS = 30000;
+const SCAN_INTERVAL_MS = 30;
 const ANALYSIS_INTERVAL = 200; // QR解析を行う間隔（ミリ秒）
 
 const video = document.createElement("video");
