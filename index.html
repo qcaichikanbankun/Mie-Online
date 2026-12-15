@@ -221,6 +221,37 @@ if ('serviceWorker' in navigator) {
     });
 }
 
+// ==========================================
+// QR制御文字・文字化け除去＆URL安全エンコード
+// ==========================================
+function sanitizeText(str) {
+    if (!str) return "";
+    return String(str)
+        // 見えない制御文字（GS/RS/EOT/改行/NULL等）を除去
+        .replace(/[\x00-\x1F\x7F]/g, "")
+        // Shift-JIS誤読等による文字化け置換文字を除去
+        .replace(/\uFFFD/g, "")
+        // URIエンコードエラーを引き起こす孤立サロゲートを除去
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g, "")
+        .trim();
+}
+
+function safeEncodeShortcutText(str) {
+    if (!str) return "";
+    // 改行(\n)のみ保持し、その他の制御文字・文字化け・孤立サロゲートを除去
+    const cleaned = String(str)
+        .replace(/[\x00-\x09\x0B-\x1F\x7F]/g, "")
+        .replace(/\uFFFD/g, "")
+        .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g, "")
+        .slice(0, 200);
+    try {
+        return encodeURIComponent(cleaned);
+    } catch (e) {
+        const fallback = cleaned.replace(/[^\w\s\n\-\.\:\(\)\[\]【】ぁ-んァ-ヶー一-龠]/g, "");
+        return encodeURIComponent(fallback);
+    }
+}
+
 // 動的にパスワードを取得する関数（初期値は 8181）
 function getDevicePassword() {
     return localStorage.getItem("kb_v19_password") || "8181";
@@ -248,12 +279,12 @@ let okCount = 0;
 let lastAnalysisTime = 0;
 let animFrameId = null;
 
-// 既存データとの互換性を保ちつつ読み込み（kanbanCode / guideCode）
+// 既存データとの互換性を保ちつつ読み込み（kanbanCode / guideCode）＋制御文字クリーニング
 let rawMasters = JSON.parse(localStorage.getItem("kb_v19_masters")) || [];
 let masters = rawMasters.map(m => ({
-    name: m.name,
-    kanbanCode: m.kanbanCode || m.code || "",
-    guideCode: m.guideCode || ""
+    name: sanitizeText(m.name),
+    kanbanCode: sanitizeText(m.kanbanCode || m.code || ""),
+    guideCode: sanitizeText(m.guideCode || "")
 }));
 let logs = JSON.parse(localStorage.getItem("kb_v19_logs")) || [];
 
@@ -357,15 +388,17 @@ function tick() {
                 const img = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
                 const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
                 
-                if (code && code.data.trim() !== "") {
-                    if (code.data === lastSeenQR) { seenCount++; } else { lastSeenQR = code.data; seenCount = 1; }
+                const scannedData = (code && code.data) ? sanitizeText(code.data) : "";
+
+                if (scannedData !== "") {
+                    if (scannedData === lastSeenQR) { seenCount++; } else { lastSeenQR = scannedData; seenCount = 1; }
                     
                     if (seenCount >= 2) {
                         // 1. マスター登録モーダルが開いている時の自動スキャン
                         if (isMgmtOpen) {
                             if (!regCooldown && (regStep === 1 || regStep === 2)) {
                                 seenCount = 0; lastSeenQR = "";
-                                handleAutoRegisterScan(code.data.trim());
+                                handleAutoRegisterScan(scannedData);
                             }
                         }
                         // 2. メイン画面でのスキャン処理
@@ -376,7 +409,7 @@ function tick() {
                                 isProcessing = true;
                                 seenCount = 0; lastSeenQR = "";
 
-                                if (code.data === pendingMaster.guideCode) {
+                                if (scannedData === sanitizeText(pendingMaster.guideCode)) {
                                     playBeep("ok");
                                     activeMaster = pendingMaster;
                                     pendingMaster = null;
@@ -421,7 +454,7 @@ function tick() {
                             // ▼ 通常照合モード（かんばんQRとの照合） ▼
                             else if (!masterSetMode && activeMaster) {
                                 isProcessing = true;
-                                const ok = (code.data === activeMaster.kanbanCode);
+                                const ok = (scannedData === sanitizeText(activeMaster.kanbanCode));
                                 playBeep(ok ? "ok" : "ng");
                                 updateStatus(ok);
                                 saveLog(ok ? "OK" : "NG");
@@ -524,9 +557,10 @@ function cancelMasterChange() {
 
 function handleAutoRegisterScan(qrData) {
     const banner = document.getElementById("reg-step-banner");
+    const cleanedQr = sanitizeText(qrData);
 
     if (regStep === 1) {
-        tempKanbanCode = qrData;
+        tempKanbanCode = cleanedQr;
         regStep = 2;
         playBeep("ok");
 
@@ -540,7 +574,7 @@ function handleAutoRegisterScan(qrData) {
         setTimeout(() => { regCooldown = false; }, 900);
 
     } else if (regStep === 2) {
-        if (qrData === tempKanbanCode) {
+        if (cleanedQr === tempKanbanCode) {
             playBeep("ng");
             banner.className = "step-banner step-err";
             banner.innerText = "⚠️ かんばんと同じQRです！照合ガイドをかざしてください";
@@ -556,7 +590,7 @@ function handleAutoRegisterScan(qrData) {
             return;
         }
 
-        tempGuideCode = qrData;
+        tempGuideCode = cleanedQr;
         regStep = 3;
         playBeep("ok");
 
@@ -575,7 +609,7 @@ function handleAutoRegisterScan(qrData) {
 
 function confirmRegisterMaster() {
     const nameInput = document.getElementById("reg-product-name");
-    const name = nameInput.value.trim();
+    const name = sanitizeText(nameInput.value);
     if (!name) {
         alert("品番 / 製品名を入力してください。");
         nameInput.focus();
@@ -584,8 +618,8 @@ function confirmRegisterMaster() {
 
     masters.push({
         name: name,
-        kanbanCode: tempKanbanCode,
-        guideCode: tempGuideCode
+        kanbanCode: sanitizeText(tempKanbanCode),
+        guideCode: sanitizeText(tempGuideCode)
     });
     saveMasters();
     alert(`「${name}」を登録しました。`);
@@ -651,12 +685,12 @@ function updateStatus(ok) {
         sendNotification("【NG発生】かんばん照合で不一致が発生しました");
 
         // --- NG発生時にショートカット通知を起動（iPhone用） ---
-        const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
-        const productName = activeMaster ? activeMaster.name : "製品未選択";
+        const deviceName = sanitizeText(localStorage.getItem("kb_v19_device_name")) || "未設定端末";
+        const productName = activeMaster ? sanitizeText(activeMaster.name) : "製品未選択";
         const shortcutMsg = `【${deviceName}】\n【NG発生】かんばん照合で不一致が発生しました\n(対象: ${productName})`;
 
         const shortcutName = encodeURIComponent("QR通知");
-        const text = encodeURIComponent(shortcutMsg);
+        const text = safeEncodeShortcutText(shortcutMsg);
         setTimeout(() => {
             window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
         }, 150);
@@ -703,7 +737,7 @@ function saveLog(res) {
     logs.push({
         date: now.toLocaleDateString(),
         time: now.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"}),
-        master: activeMaster.name,
+        master: sanitizeText(activeMaster.name),
         result: res
     });
     localStorage.setItem("kb_v19_logs", JSON.stringify(logs));
@@ -868,7 +902,7 @@ async function executeSendReport(isAuto) {
     const payload = {
         action: "sendReport",
         email: getReportEmail(),
-        deviceName: localStorage.getItem("kb_v19_device_name") || "未設定端末",
+        deviceName: sanitizeText(localStorage.getItem("kb_v19_device_name")) || "未設定端末",
         logs: logs
     };
 
@@ -913,7 +947,7 @@ async function executeSendReport(isAuto) {
 // ==========================================
 
 function triggerIphoneShortcut(statusMessage) {
-    const productName = activeMaster ? activeMaster.name : "製品未選択";
+    const productName = activeMaster ? sanitizeText(activeMaster.name) : "製品未選択";
     try {
         const now = new Date();
         const callLog = {
@@ -933,11 +967,11 @@ function triggerIphoneShortcut(statusMessage) {
     sendNotification(statusMessage || "【呼び出し】管理者を呼んでいます");
 
     // --- iPhoneショートカットを起動 ---
-    const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
-    const shortcutMsg = `【${deviceName}】\n${statusMessage || "管理者を呼んでいます"}\n(対象: ${productName})`;
+    const deviceName = sanitizeText(localStorage.getItem("kb_v19_device_name")) || "未設定端末";
+    const shortcutMsg = `【${deviceName}】\n${sanitizeText(statusMessage) || "管理者を呼んでいます"}\n(対象: ${productName})`;
 
     const shortcutName = encodeURIComponent("QR通知");
-    const text = encodeURIComponent(shortcutMsg);
+    const text = safeEncodeShortcutText(shortcutMsg);
     setTimeout(() => {
         window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
     }, 100);
@@ -963,9 +997,9 @@ function setDeviceName() {
     const currentName = localStorage.getItem("kb_v19_device_name") || "";
     const newName = prompt("この端末の設置場所（例：Aライン、1号機など）を入力してください", currentName);
     
-    if (newName !== null && newName.trim() !== "") {
-        localStorage.setItem("kb_v19_device_name", newName.trim());
-        alert(`この端末を「${newName.trim()}」として登録しました。\n通知やメール報告の際にこの名前が使用されます。`);
+    if (newName !== null && sanitizeText(newName) !== "") {
+        localStorage.setItem("kb_v19_device_name", sanitizeText(newName));
+        alert(`この端末を「${sanitizeText(newName)}」として登録しました。\n通知やメール報告の際にこの名前が使用されます。`);
     }
 }
 
@@ -973,9 +1007,9 @@ function setReportEmail() {
     const currentEmail = getReportEmail();
     const newEmail = prompt("照合レポートの送信先メールアドレスを入力してください", currentEmail);
     
-    if (newEmail !== null && newEmail.trim() !== "") {
-        localStorage.setItem("kb_v19_report_email", newEmail.trim());
-        alert(`報告先メールアドレスを「${newEmail.trim()}」に変更しました。`);
+    if (newEmail !== null && sanitizeText(newEmail) !== "") {
+        localStorage.setItem("kb_v19_report_email", sanitizeText(newEmail));
+        alert(`報告先メールアドレスを「${sanitizeText(newEmail)}」に変更しました。`);
     }
 }
 
@@ -1009,9 +1043,9 @@ function setDevicePassword() {
 }
 
 function sendNotification(messageText) {
-    const deviceName = localStorage.getItem("kb_v19_device_name") || "未設定端末";
-    const productName = activeMaster ? activeMaster.name : "製品未選択";
-    const finalMessage = `【${deviceName}】\n${messageText}\n(対象: ${productName})`;
+    const deviceName = sanitizeText(localStorage.getItem("kb_v19_device_name")) || "未設定端末";
+    const productName = activeMaster ? sanitizeText(activeMaster.name) : "製品未選択";
+    const finalMessage = `【${deviceName}】\n${sanitizeText(messageText)}\n(対象: ${productName})`;
 
     fetch(GAS_WEBAPP_URL, {
         method: "POST",
