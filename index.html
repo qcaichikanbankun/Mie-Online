@@ -27,6 +27,46 @@
         #canvas { width: 100%; height: 100%; object-fit: cover; }
         .mirror { transform: scaleX(-1); } /* 内カメラ用反転スタイル */
 
+        /* 中央ターゲット枠（ガイド線：中央60%クロップ領域と完全一致） */
+        .qr-guide-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 60%;
+            height: 60%;
+            transform: translate(-50%, -50%);
+            border: 2px dashed rgba(255, 255, 255, 0.75);
+            border-radius: 12px;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+            pointer-events: none;
+            z-index: 5;
+            box-sizing: border-box;
+        }
+        .qr-guide-corner {
+            position: absolute;
+            width: 22px;
+            height: 22px;
+            border-color: #00e5ff;
+            border-style: solid;
+        }
+        .qr-guide-corner.tl { top: -3px; left: -3px; border-width: 5px 0 0 5px; border-top-left-radius: 10px; }
+        .qr-guide-corner.tr { top: -3px; right: -3px; border-width: 5px 5px 0 0; border-top-right-radius: 10px; }
+        .qr-guide-corner.bl { bottom: -3px; left: -3px; border-width: 0 0 5px 5px; border-bottom-left-radius: 10px; }
+        .qr-guide-corner.br { bottom: -3px; right: -3px; border-width: 0 5px 5px 0; border-bottom-right-radius: 10px; }
+        .qr-guide-label {
+            position: absolute;
+            bottom: -26px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.65);
+            color: #fff;
+            font-size: 0.78rem;
+            font-weight: bold;
+            padding: 2px 10px;
+            border-radius: 10px;
+            white-space: nowrap;
+        }
+
         /* カメラ切り替えボタン */
         .camera-switch-btn { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6); color: white; border: 2px solid #fff; border-radius: 50%; width: 50px; height: 50px; font-size: 1.5rem; display: flex; justify-content: center; align-items: center; z-index: 10; cursor: pointer; }
         
@@ -125,6 +165,14 @@
     <div class="video-container">
         <div class="camera-switch-btn" onclick="switchCamera()">🔄</div>
         <canvas id="canvas"></canvas>
+        <!-- 中央ターゲット枠（ガイド線） -->
+        <div class="qr-guide-box">
+            <div class="qr-guide-corner tl"></div>
+            <div class="qr-guide-corner tr"></div>
+            <div class="qr-guide-corner bl"></div>
+            <div class="qr-guide-corner br"></div>
+            <div class="qr-guide-label">枠内にQRを合わせる</div>
+        </div>
     </div>
     
     <div class="info-panel">
@@ -175,6 +223,13 @@
                 <div id="reg-camera-area" class="mini-video-wrap">
                     <div class="camera-switch-btn" onclick="switchCamera()">🔄</div>
                     <canvas id="mini-canvas"></canvas>
+                    <!-- 登録画面用の中央ターゲット枠 -->
+                    <div class="qr-guide-box">
+                        <div class="qr-guide-corner tl"></div>
+                        <div class="qr-guide-corner tr"></div>
+                        <div class="qr-guide-corner bl"></div>
+                        <div class="qr-guide-corner br"></div>
+                    </div>
                 </div>
 
                 <!-- STEP 3: 2種類のQR読込後に表示される入力フォーム -->
@@ -264,13 +319,20 @@ function getReportEmail() {
 
 const GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbygIaJkKy_GaMmDm9NvJAKbLrmoQYD_f88XpRbPbs9fmbRGW-oYgxzI9WALxwZO9nm-aQ/exec";
 const SCAN_INTERVAL_MS = 30000;
-const ANALYSIS_INTERVAL = 200; // QR解析を行う間隔（ミリ秒）
+const ANALYSIS_INTERVAL = 180; // QR解析を行う間隔（ミリ秒）
+const CROP_RATIO = 0.60;       // 中央ターゲット枠の比率（60%）
+const MAX_CROP_SIZE = 640;     // 解析用クロップ画像の最大一辺px
 
 const video = document.createElement("video");
 const canvasElement = document.getElementById("canvas");
 const canvas = canvasElement.getContext("2d", { willReadFrequently: true });
 const miniCanvasElement = document.getElementById("mini-canvas");
 const miniCanvas = miniCanvasElement.getContext("2d");
+
+// 中央クロップ解析専用のオフスクリーンキャンバス
+const cropCanvasElement = document.createElement("canvas");
+const cropCanvas = cropCanvasElement.getContext("2d", { willReadFrequently: true });
+
 let audioCtx;
 let isLocked = false;
 let isInterval = false;
@@ -342,12 +404,32 @@ async function initCamera() {
     if (video.srcObject) {
         video.srcObject.getTracks().forEach(track => track.stop());
     }
-    const constraints = { video: { facingMode: currentFacingMode, width: 1280, height: 1280 } };
+    // iPad (A16) の高解像度カメラ（12MP）を活かして細かいQRを鮮明に取得
+    const constraints = {
+        video: {
+            facingMode: currentFacingMode,
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+        }
+    };
     try {
         const s = await navigator.mediaDevices.getUserMedia(constraints);
         video.srcObject = s;
         video.setAttribute("playsinline", true);
         await video.play();
+
+        // 連続オートフォーカス対応カメラなら有効化（アウトカメラでの近接撮影強化）
+        try {
+            const track = s.getVideoTracks()[0];
+            if (track && typeof track.getCapabilities === "function") {
+                const caps = track.getCapabilities();
+                if (caps.focusMode && caps.focusMode.includes("continuous")) {
+                    await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+                }
+            }
+        } catch (focusErr) {
+            // 非対応端末では無視
+        }
         
         if (currentFacingMode === "user") {
             canvasElement.classList.add("mirror");
@@ -368,6 +450,37 @@ function switchCamera() {
     initCamera();
 }
 
+// ==========================================
+// 中央クロップ領域を切り出してQR解析を行う関数
+// ==========================================
+function scanCenterCroppedQR() {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!vw || !vh) return null;
+
+    // 正方形プレビュー（object-fit: cover）に対応する短辺基準の中央60%領域を算出
+    const baseSize = Math.min(vw, vh);
+    const cropSize = Math.floor(baseSize * CROP_RATIO);
+    const cropX = Math.floor((vw - cropSize) / 2);
+    const cropY = Math.floor((vh - cropSize) / 2);
+
+    // 解析用の出力サイズ（最大640pxで高精細かつ高速に処理）
+    const targetSize = Math.min(cropSize, MAX_CROP_SIZE);
+    if (cropCanvasElement.width !== targetSize || cropCanvasElement.height !== targetSize) {
+        cropCanvasElement.width = targetSize;
+        cropCanvasElement.height = targetSize;
+    }
+
+    cropCanvas.drawImage(
+        video,
+        cropX, cropY, cropSize, cropSize,
+        0, 0, targetSize, targetSize
+    );
+
+    const img = cropCanvas.getImageData(0, 0, targetSize, targetSize);
+    return jsQR(img.data, targetSize, targetSize, { inversionAttempts: "dontInvert" });
+}
+
 function tick() {
     try {
         if (video.readyState === video.HAVE_ENOUGH_DATA) {
@@ -379,14 +492,17 @@ function tick() {
 
             if (isMgmtOpen && regStep < 3) {
                 miniCanvasElement.width = 400; miniCanvasElement.height = 400;
-                miniCanvas.drawImage(video, 0, 0, 400, 400);
+                // mini-canvasもobject-fit: cover相当で中央正方形を描画し、ガイド枠と一致させる
+                const baseSize = Math.min(video.videoWidth, video.videoHeight);
+                const sx = Math.floor((video.videoWidth - baseSize) / 2);
+                const sy = Math.floor((video.videoHeight - baseSize) / 2);
+                miniCanvas.drawImage(video, sx, sy, baseSize, baseSize, 0, 0, 400, 400);
             }
 
             const now = Date.now();
             if (now - lastAnalysisTime > ANALYSIS_INTERVAL) {
                 lastAnalysisTime = now;
-                const img = canvas.getImageData(0, 0, canvasElement.width, canvasElement.height);
-                const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+                const code = scanCenterCroppedQR();
                 
                 const scannedData = (code && code.data) ? sanitizeText(code.data) : "";
 
