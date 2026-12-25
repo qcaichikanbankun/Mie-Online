@@ -3032,7 +3032,7 @@ function updateStatus(ok) {
         const productName = activeMaster ? sanitizeText(activeMaster.name) : "製品未選択";
         const shortcutMsg = `【${deviceName}】\n【NG発生】かんばん照合で不一致が発生しました\n(対象: ${productName})`;
 
-        const shortcutName = encodeURIComponent("QR通知");
+        const shortcutName = encodeURIComponent("QR通知_三重");
         const text = safeEncodeShortcutText(shortcutMsg);
         setTimeout(() => {
             window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
@@ -3678,7 +3678,7 @@ function triggerIphoneShortcut(statusMessage) {
     const deviceName = sanitizeText(localStorage.getItem("kb_v19_device_name")) || "未設定端末";
     const shortcutMsg = `【${deviceName}】\n${sanitizeText(statusMessage) || "管理者を呼んでいます"}\n(対象: ${productName})`;
 
-    const shortcutName = encodeURIComponent("QR通知");
+    const shortcutName = encodeURIComponent("QR通知_三重");
     const text = safeEncodeShortcutText(shortcutMsg);
     setTimeout(() => {
         window.location.href = `shortcuts://run-shortcut?name=${shortcutName}&input=text&text=${text}`;
